@@ -1,8 +1,9 @@
-## 1. 사용자가 소유한 타이어 정보를 저장
-### 구현 사항
+## 구현 사항
 사용자로부터  타이어 정보를 받아 데이터를 검증 및 분류 및 데이터 베이스에 저장
 
-### 이슈 사항
+### 시퀀스 다이어그램
+![](http://www.plantuml.com/plantuml/png/hPFFQi904CRl-nHpr4DVm4EnHszz1K4fWahHzBwjjfHegGLJRKX2MggsO65P8oZO5yhClaDtHK9Q0wNII_wmCx_vvlkIOjigjwoBHfsfomZz3VaHFQwKlOAZOw2kXx8B1Q2hERdl50nYmO5k-kI5ol50TVYsFW8A7LoO6wTWaiFfdEnN0r5ZHtMyF2lNBL1EXBqru9tGJQeh32jvGHdg1zr5ey4EWuFn5XtSqem3EJRv76BvIQvWEsLQupu12dkZ30JjuPRpB9JRPnbjtnRs7x2tJ8sXjIPEalEJqnAGEoJvmT8dAKOYWiGRlLoRjN0MQ14frrBwGYzUB5aM9QCwbfocVkwyt6hNccVvNzpOsVddbNz-44a9gzRRrSFZD4aSdEDXwMNRueL6sHC7grLhb2eusG2DH2m5eBZ_TzUgpGehwel-rxu0)
+### 1.이슈 사항
  #### 타이어 정보를 어디서 어떻게 받아올 것이고, 어떻게 구현 할 것인가?
 1. 먼저 사용자로부터 해당 차종(trimId)데이터를 수집합니다. 그리고 이 해당 trimId가 우리 데이터 베이스에 존재하는지 확인합니다. 존재하는 trimId와 존재하지 않는 trimId로 구분합니다.
 <img src="https://images.velog.io/images/earthkingman/post/7426371e-b0e5-45d4-87b9-35ca2ccc44cf/image.png" height="400px" width="800px">
@@ -102,6 +103,44 @@
     }
 ```
 
+### 2.이슈 사항
+ #### 사용자들 데이터에서 비정상적인 데이터와 정상적인 데이터가 들어오는 경우는 어떻게 해야할까?
+만약 5명중 1명만 데이터가 정상적이지 않은 경우에도 나머지 정상적인 사람의 데이터는 처리하려고 생각했었습니다. 하지만 한 번의 요청에 개별적인 응답 Response는 불가능 하다고 생각이 들어
+5명의 데이터가 들어올 경우 한명이라도 요청 데이터가 이상하거나 공공 API서버에 존재하지 않는 trimId를 보낸다면 400 Request를 응답했습니다.
 
-#### 시퀀스 다이어그램
-![](http://www.plantuml.com/plantuml/png/hPFFQi904CRl-nHpr4DVm4EnHszz1K4fWahHzBwjjfHegGLJRKX2MggsO65P8oZO5yhClaDtHK9Q0wNII_wmCx_vvlkIOjigjwoBHfsfomZz3VaHFQwKlOAZOw2kXx8B1Q2hERdl50nYmO5k-kI5ol50TVYsFW8A7LoO6wTWaiFfdEnN0r5ZHtMyF2lNBL1EXBqru9tGJQeh32jvGHdg1zr5ey4EWuFn5XtSqem3EJRv76BvIQvWEsLQupu12dkZ30JjuPRpB9JRPnbjtnRs7x2tJ8sXjIPEalEJqnAGEoJvmT8dAKOYWiGRlLoRjN0MQ14frrBwGYzUB5aM9QCwbfocVkwyt6hNccVvNzpOsVddbNz-44a9gzRRrSFZD4aSdEDXwMNRueL6sHC7grLhb2eusG2DH2m5eBZ_TzUgpGehwel-rxu0)
+
+### 3. 이슈 사항
+#### 만약 여러명의 데이터를 데이터베이스에 저장하다 오류가 생기는 경우는 어떻게 처리해야 할까? 데이터 무결성을 어떻게 지킬 수 있을까?
+한 트랜잭션을 사용해서 해결했습니다. 개별적으로 트랜잭션을  실행시키려고 했으나, 누구의 데이터는 저장이 되고, 누구의 데이터는 저장이 안된다면 데이터의 무결성이 깨질 수 있다고 생각이 들었기 때문입니다.
+```ts
+    public async createTireAndTrim(data): Promise<any> {
+        console.log(data);
+        const queryRunner: QueryRunner = getConnection().createQueryRunner();
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        try {
+            for (let i = 0; i < data.parseNoExData.length; i++) {
+                const frontTire = data.parseNoExData[i].frontTire;
+                const rearTire = data.parseNoExData[i].rearTire;
+                const trimId = data.parseNoExData[i].trimId;
+                const exUser = await this.userRepository.findOne({
+                    where: {
+                        username: data.parseNoExData[i].user
+                    }, relations: ['trims']
+                })
+                const trim = await this.trimRepository.save({ id: trimId });
+                exUser.trims.push(trim);
+                await queryRunner.manager.getRepository(User).save(exUser);
+                this.createTireInfo(queryRunner, frontTire, rearTire, trim);
+            }
+            await queryRunner.commitTransaction();
+        } catch (error) {
+            console.error(error);
+            await queryRunner.rollbackTransaction();
+            throw error;
+        } finally {
+            await queryRunner.release();
+        }
+    }
+```
+
